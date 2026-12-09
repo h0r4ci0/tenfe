@@ -1,0 +1,5 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pyyaml>=6.0
+gtfs-realtime-bindings>=1.0.0   # opcional: només per al temps real
+# emtvlcapi            # opcional i experimental: temps real d'EMT per número de parada

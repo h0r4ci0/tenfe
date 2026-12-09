@@ -1,0 +1,366 @@
+# Transport València · pròximes eixides
+
+API REST (FastAPI) que et diu **quan passa el següent metro, bus o tren per les parades que t'interessen**
+a València. Combina tres fonts:
+
+| Font | Dades | Tipus |
+|---|---|---|
+| **Metrovalència (FGV)** | GTFS obert + consulta en directe de metrovalencia.es | Horari programat + **temps real** |
+| **EMT València** | GTFS obert de l'Ajuntament | Horari programat (temps real experimental) |
+| **Renfe Cercanías** | GTFS de Renfe + GTFS-RT | Horari programat + retards en temps real |
+
+Les parades, línies i radis de cerca es defineixen en un únic fitxer, `config.yaml`, sense tocar codi.
+
+---
+
+## Funcionalitats
+
+- **Pròximes eixides** de totes les parades configurades, o d'una en concret, amb finestra de temps i límit ajustables.
+- **Horaris programats** llegits directament dels GTFS: `calendar.txt`, `calendar_dates.txt` (excepcions i festius)
+  i `frequencies.txt` (línies per freqüència), incloses les hores passades de mitjanit (`25:10:00`).
+- **Temps real GTFS-RT** (opcional): aplica el retard de cada viatge a l'hora programada.
+- **Mode trens** (`arrival_departure`): per a cada tren informa del temps fins que **arriba** i fins que **ix**,
+  el temps d'estada a l'andana i si ja és a l'estació.
+- **Resolució intel·ligent de parades**: per nom (sense accents ni majúscules), per expressió regular o
+  **per proximitat** a una altra parada (p. ex. «parades d'EMT a menys de 400 m del metro»).
+- **Filtre per línia** (`C2`, `C-2` i `c2` es consideren la mateixa).
+- **Metrovalència en directe** per a *qualsevol* estació: pròxims trens/tramvies, sentits disponibles i horari complet del dia.
+- **Cerca de parades** i **inspecció dels GTFS** per ajustar la configuració sense endevinar noms.
+- **Descàrrega automàtica i cache** dels GTFS; si la descàrrega falla s'usa l'última còpia local.
+- **Tolerància a errors**: si una parada o un feed falla, la resta continua funcionant.
+- Documentació interactiva automàtica (Swagger) a `/docs`.
+
+---
+
+## Requisits
+
+- Python **3.10 o superior** (el projecte s'ha creat amb 3.14).
+- Accés a Internet per baixar els GTFS i, si ho uses, consultar metrovalencia.es.
+- Una clau gratuïta del **Punt d'Accés Nacional** ([nap.transportes.gob.es](https://nap.transportes.gob.es)) per al GTFS de Metrovalència
+  (opcional si uses la URL alternativa sense clau que apareix comentada a `config.yaml`).
+
+## Posada en marxa
+
+```bash
+# 1. Entorn virtual i dependències
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# 2. Clau del NAP (només per al feed de Metrovalència)
+export NAP_API_KEY="la-teua-clau"
+
+# 3. Arrancar
+uvicorn app.main:app --reload
+```
+
+L'API queda a <http://localhost:8000> i la documentació interactiva a <http://localhost:8000/docs>.
+
+> **Variables d'entorn i `.env`:** l'aplicació **no** carrega el fitxer `.env` per si mateixa.
+> Si guardes la clau en un `.env`, arranca amb `uvicorn app.main:app --env-file .env`
+> o exporta la variable al shell abans.
+
+> **Primer arranc:** en iniciar-se, l'aplicació baixa i processa els tres GTFS (uns quants MB, Renfe és el més gran).
+> Pot tardar uns segons; els arrancs següents reutilitzen la còpia de `data/` mentre siga més recent que `refresh_hours`.
+
+### Dependències
+
+| Paquet | Per a què |
+|---|---|
+| `fastapi`, `uvicorn[standard]` | Servidor web i API |
+| `pyyaml` | Llegir `config.yaml` |
+| `gtfs-realtime-bindings` | *Opcional.* Només cal per al temps real GTFS-RT |
+| `emtvlcapi` | *Opcional i experimental.* Temps real d'EMT per número de parada |
+
+---
+
+## Estructura del projecte
+
+```
+valencia-transit-api/
+├── app/
+│   ├── main.py            # Endpoints FastAPI
+│   ├── service.py         # Orquestració: carrega feeds, resol parades, calcula eixides, temps real
+│   ├── gtfs.py            # Lector mínim de GTFS estàtic i càlcul d'horaris
+│   └── metrovalencia.py   # Client de la consulta d'horaris de metrovalencia.es
+├── data/                  # GTFS baixats (cache): metro.zip, emt.zip, renfe.zip
+├── config.yaml            # Feeds i parades
+├── requirements.txt
+└── README.md
+```
+
+---
+
+## Configuració (`config.yaml`)
+
+### Opcions generals
+
+| Clau | Descripció |
+|---|---|
+| `timezone` | Zona horària per a tots els càlculs (per defecte `Europe/Madrid`) |
+| `refresh_hours` | Cada quantes hores es torna a baixar cada GTFS (per defecte `24`) |
+
+### `feeds`: fonts de dades
+
+```yaml
+feeds:
+  metro:
+    url: https://nap.transportes.gob.es/api/Fichero/download/1168
+    headers:
+      ApiKey: ${NAP_API_KEY}     # s'expandeix des de la variable d'entorn
+    realtime_url: ""             # GTFS-RT (buit = sense temps real)
+```
+
+| Clau | Descripció |
+|---|---|
+| `url` | URL del ZIP GTFS estàtic |
+| `headers` | Capçaleres HTTP de la descàrrega. `${VARIABLE}` s'expandeix des de l'entorn; les capçaleres buides s'ometen |
+| `realtime_url` | URL del GTFS-RT (`trip_updates.pb`). Si està buida, només s'usa l'horari programat |
+
+La clau del feed (`metro`, `emt`, `renfe`…) és el nom que després uses a `feed:` dels targets i als endpoints.
+
+### `targets`: parades que t'interessen
+
+```yaml
+targets:
+  - id: metro-garbi
+    label: "Metrovalència · Garbí"
+    feed: metro
+    match: "Garbí"
+
+  - id: emt-62
+    label: "EMT 62 · prop de Garbí/Beniferri"
+    feed: emt
+    routes: ["62"]
+    near:
+      - {target: metro-garbi, radius_m: 400}
+      - {target: metro-beniferri, radius_m: 400}
+
+  - id: renfe-nord-c2
+    label: "Renfe C2 · València-Estació del Nord"
+    feed: renfe
+    mode: arrival_departure
+    match: "re:val[eè]ncia.*(nord|norte)|(nord|norte).*val[eè]ncia"
+    routes: ["C2"]
+```
+
+| Camp | Obligatori | Descripció |
+|---|---|---|
+| `id` | sí | Identificador; és el que va a la URL (`/departures/{id}`) |
+| `label` | sí | Nom llegible que es torna a la resposta |
+| `feed` | sí | Feed on es busca la parada |
+| `match` | * | Text que ha de contindre el nom de la parada (sense distingir accents ni majúscules), o `re:<regex>` per a una expressió regular |
+| `near` | * | Llista de `{target, radius_m}`: parades del feed a menys de `radius_m` metres (per defecte 400) de les parades ja resoltes d'un altre target |
+| `routes` | no | Només línies amb eixe `route_short_name` (`["62"]`, `["C2"]`…) |
+| `mode` | no | `arrival` (per defecte; metro/bus) o `arrival_departure` (trens) |
+| `realtime_stops` | no | Números de parada d'EMT per al temps real experimental |
+
+\* Cal indicar `match` **o** `near`. Si hi ha tots dos, guanya `match`.
+
+**Coses a tenir en compte amb `near`:**
+
+- El target referenciat ha d'estar **definit abans** en el fitxer (es resolen en ordre).
+- Si una parada pare (estació) coincideix, s'hi afegeixen automàticament les parades filles (andanes).
+- Les parades que no són aptes per a pujar (estacions pare, sense viatges) o que no serveixen cap de les `routes` es descarten.
+
+---
+
+## Endpoints
+
+### Eixides segons GTFS (+ GTFS-RT si està configurat)
+
+| Ruta | Descripció |
+|---|---|
+| `GET /departures` | Pròximes eixides de **totes** les parades configurades |
+| `GET /departures/{id}` | Pròximes eixides d'una parada |
+| `GET /targets` | Parades resoltes i els `stop_id` que s'han trobat |
+| `GET /stops/search?feed=emt&q=garbi` | Cerca parades per nom en un feed (màx. 20) |
+| `GET /health` | Estat dels feeds, errors de càrrega i resum per parada |
+| `GET /debug/{feed}/{fitxer}?n=5` | Primeres `n` files d'un fitxer del GTFS (`stops.txt`, `calendar.txt`…) |
+| `POST /reload?force_download=true` | Torna a baixar els GTFS i recarrega la configuració |
+
+**Paràmetres d'eixides:**
+
+| Paràmetre | `/departures` | `/departures/{id}` | Descripció |
+|---|---|---|---|
+| `limit` | 5 (1–30) | 8 (1–50) | Màxim d'eixides per parada |
+| `window` | 90 (5–360) | 90 (5–360) | Finestra de temps cap avant, en minuts |
+
+**Exemple** (`GET /departures/renfe-nord-c2?limit=2`, valors il·lustratius):
+
+```json
+{
+  "target": "renfe-nord-c2",
+  "label": "Renfe C2 · València-Estació del Nord",
+  "mode": "arrival_departure",
+  "generated_at": "2026-12-09T08:15:02+01:00",
+  "departures": [
+    {
+      "line": "C2",
+      "headsign": "Moixent",
+      "stop": "València-Estació del Nord",
+      "scheduled_arrival": "2026-12-09T08:20:00+01:00",
+      "expected_arrival": "2026-12-09T08:22:00+01:00",
+      "arrival_in_s": 418,
+      "arrival_in_min": 6,
+      "delay_s": 120,
+      "realtime": true,
+      "source": "realtime",
+      "scheduled_departure": "2026-12-09T08:22:00+01:00",
+      "expected_departure": "2026-12-09T08:24:00+01:00",
+      "departure_in_s": 538,
+      "departure_in_min": 8,
+      "dwell_s": 120,
+      "status": "approaching"
+    }
+  ]
+}
+```
+
+**Camps de cada eixida:**
+
+| Camp | Descripció |
+|---|---|
+| `line`, `headsign`, `stop` | Línia, destinació i nom de la parada |
+| `scheduled_arrival` / `expected_arrival` | Hora programada i hora esperada (programada + retard) |
+| `arrival_in_s` / `arrival_in_min` | Temps restant fins a l'arribada (mai negatiu) |
+| `delay_s` | Retard en segons, o `null` si no hi ha dades en temps real |
+| `realtime` / `source` | `true` + `"realtime"` si s'ha aplicat un retard; `false` + `"schedule"` si és només horari |
+| `scheduled_departure`, `expected_departure`, `departure_in_s`, `departure_in_min` | *Només en mode `arrival_departure`* |
+| `dwell_s` | *Només en mode `arrival_departure`.* Segons que el tren està aturat |
+| `status` | *Només en mode `arrival_departure`.* `approaching` o `at_platform` (ja ha arribat i encara no ha eixit) |
+
+### Metrovalència en temps real
+
+Consulta el mateix servei que usa la pàgina «Consulta de horarios» de metrovalencia.es.
+Funciona per a **qualsevol estació**; `{station}` pot ser l'**id** o el **nom** (`81`, `Garbí`).
+
+> ⚠️ És un endpoint **no documentat**. Pot canviar sense avís; en eixe cas l'API respon amb un error 502 explicatiu.
+
+| Ruta | Què torna |
+|---|---|
+| `GET /metro/stations?q=garbi` | Estacions (`id` i `name`); `q` filtra per nom |
+| `GET /metro/{station}/next?line=&destination=&limit=10` | Pròxims trens/tramvies: línia, destinació, `arrival_in_min` i `expected_arrival` |
+| `GET /metro/{station}/directions` | Sentits (destinacions) amb servei a l'estació |
+| `GET /metro/{station}/timetable?destination=&day=&upcoming=true&limit=` | Horari del dia d'un sentit (o de tots si no s'indica `destination`) |
+
+**Paràmetres:**
+
+- `line` i `destination` (a `next`) filtren per línia (coincidència exacta) i per destinació (conté el text).
+- A `timetable`, `destination` accepta el nom, un fragment del nom o l'id del sentit; `day` és una data `YYYY-MM-DD` (per defecte hui);
+  `upcoming=true` només mostra des d'ara (si el dia és hui); `limit` va d'1 a 200.
+- Si el dia és hui, cada sentit inclou també `in_min`: els minuts que falten per a cada hora.
+
+**Exemple** (`GET /metro/garbi/next?limit=2`, valors il·lustratius):
+
+```json
+{
+  "station_id": "81",
+  "station": "Garbí",
+  "generated_at": "2026-12-09T08:15:02+01:00",
+  "arrivals": [
+    {"line": "2", "destination": "Llíria", "arrival_in_min": 3, "expected_arrival": "2026-12-09T08:18+01:00"}
+  ]
+}
+```
+
+### Codis d'error
+
+| Codi | Quan |
+|---|---|
+| `404` | Parada (`target`) o feed desconeguts; estació de Metrovalència inexistent o **ambigua** (el missatge llista les opcions); sentit sense coincidències |
+| `502` | No es pot connectar amb metrovalencia.es o la web ha canviat de format |
+
+A `GET /departures`, una parada que falla no tomba la resta: apareix com `{"target": "...", "error": "..."}`.
+
+---
+
+## Com funciona
+
+### 1. Càrrega (a l'arrancar i a `POST /reload`)
+
+1. **Descàrrega dels feeds.** Cada GTFS es guarda a `data/<feed>.zip`. Només es torna a baixar si la còpia té més de `refresh_hours`
+   hores (o si forces la recàrrega). Si la descàrrega falla i hi ha còpia local, s'usa aquesta; si no, el feed queda marcat amb error a `/health`.
+2. **Càrrega base.** Es llegeixen `stops`, `routes`, `trips`, `calendar`, `calendar_dates` i `frequencies`.
+3. **Resolució de parades en tres fases**, pensada per a no carregar en memòria el `stop_times.txt` sencer (que és enorme):
+   - **A · Candidates:** per a cada target, les parades que coincideixen amb `match` o que cauen dins del radi de `near`
+     (distància calculada amb la fórmula de Haversine).
+   - **B · Horaris:** es llig `stop_times.txt` **una sola vegada** i només es guarden les files de les parades candidates
+     (i, per a viatges per freqüència, la primera hora de cada viatge).
+   - **C · Filtre:** es descarten les parades que no són aptes per a pujar o que no serveixen les línies demanades.
+     Les `routes_seen` de `/health` mostren quines línies s'han vist, útil per a depurar un filtre que no troba res.
+
+### 2. Càlcul d'eixides
+
+- Per a cada parada resolta es miren els serveis actius **d'ahir, hui i demà**. Així es capturen els viatges passats de mitjanit
+  (hores com `25:10:00` que pertanyen al dia de servei anterior).
+- Un servei és actiu si el seu `calendar.txt` el cobreix (dates i dia de la setmana) i, després, s'apliquen les excepcions
+  de `calendar_dates.txt` (afegir/llevar serveis en festius).
+- Els viatges per **freqüència** (`frequencies.txt`) es desplegen en passades individuals cada `headway_secs`.
+- Mode `arrival`: s'inclouen les passades que arriben entre ara i `ara + window`.
+  Mode `arrival_departure`: s'inclouen també els trens que ja han arribat però **encara no han eixit**.
+- El resultat s'ordena per hora esperada d'arribada i es retalla a `limit`.
+
+### 3. Temps real GTFS-RT (opcional)
+
+Si el feed té `realtime_url` i `gtfs-realtime-bindings` està instal·lat:
+
+- Es baixa el feed `trip_updates` (cache de **20 s**) i es calcula el retard de cada viatge i parada.
+- Per a cada eixida, el retard es busca per aquest ordre: la parada concreta → l'última actualització anterior en la seqüència
+  del viatge (el retard es propaga fins que arriba una actualització nova) → el retard global del viatge.
+- Si no hi ha dades per a un viatge, l'eixida es queda amb l'horari programat (`realtime: false`).
+- Si el temps real falla, es registra un avís i l'API **continua servint l'horari programat**.
+
+### 4. Temps real d'EMT (experimental)
+
+Si un target d'EMT té `realtime_stops` i `emtvlcapi` està instal·lat, es consulta aquesta llibreria per número de parada
+(cache de 20 s) i es retornen eixides amb `source: "emt-realtime"`. Si no torna res o falla, es cau a l'horari GTFS.
+Les línies de `routes` han de ser numèriques per a poder filtrar per línia.
+
+### 5. Client de Metrovalència
+
+- Obri una sessió a la pàgina de consulta d'horaris, n'extrau el `auth_token` del formulari i la llista d'estacions.
+- Fa les consultes al mateix endpoint AJAX que usa la web i analitza el HTML de la resposta.
+- La sessió es renova cada 30 minuts o quan el token caduca (amb un reintent automàtic).
+- Cache: **20 s** per als pròxims trens (`/next`) i **1 hora** per a sentits i horaris.
+- La resolució d'estacions accepta id, nom exacte o fragment del nom; si hi ha més d'una coincidència, ho diu i llista les opcions.
+
+---
+
+## Afegir una parada nova
+
+1. Cerca-la per nom: `GET /stops/search?feed=emt&q=<nom>`.
+2. Afegeix un `target` a `config.yaml` amb `match` (o `near`) i, si cal, `routes`.
+3. Recarrega: `POST /reload` (o reinicia l'aplicació).
+4. Comprova a `GET /targets` i `GET /health` que s'han trobat parades (`stops > 0`) i que `routes_seen` conté la teua línia.
+5. Consulta `GET /departures/{id}`.
+
+Si una parada no apareix, `GET /debug/{feed}/stops.txt?n=20` (o `routes.txt`, `calendar.txt`…) mostra com és el GTFS realment.
+
+---
+
+## Limitacions i coses a verificar
+
+- **URL i claus dels GTFS.** Les URL d'EMT i de Renfe (i la ruta del GTFS-RT de Renfe) poden canviar o demanar clau;
+  revisa-les a `config.yaml` si un feed apareix amb error a `/health`.
+- **Nom de l'estació de Renfe.** El `match` de l'Estació del Nord depén de com la nomene el GTFS; comprova-ho amb
+  `/stops/search?feed=renfe&q=nord`. Igualment, comprova que `route_short_name` siga `C2`, `62` i `23` en cada feed.
+- **Horari programat ≠ temps real.** Sense `realtime_url` (o sense `gtfs-realtime-bindings`), les eixides són horari teòric.
+  Mira el camp `realtime`/`source` de cada resultat.
+- **Endpoints no oficials.** El client de Metrovalència i `emtvlcapi` depenen de serveis no documentats que poden canviar.
+- **Sense autenticació ni CORS.** L'API està pensada per a ús local o dins d'una xarxa de confiança. Si l'exposes a Internet,
+  afegeix-hi autenticació i/o un proxy invers.
+- **Càrrega síncrona a l'arrancar.** Mentre es baixen i processen els GTFS, l'API no respon.
+
+## Bones pràctiques per al repositori
+
+No pugues al control de versions (`.gitignore`):
+
+```
+.venv/
+__pycache__/
+.env
+data/*.zip
+```
+
+El `.env` pot contindre la clau del NAP, i `data/` és una cache regenerable.

@@ -1,0 +1,64 @@
+# ---------------------------------------------------------------
+#  Fonts de dades (GTFS estàtic + GTFS-RT opcional)
+#  Revisa les URL abans d'usar-les: poden canviar o demanar clau.
+# ---------------------------------------------------------------
+timezone: Europe/Madrid
+refresh_hours: 24        # cada quant es torna a baixar el GTFS
+
+feeds:
+  metro:                 # FGV - Metrovalencia (Punt d'Accés Nacional)
+    url: https://nap.transportes.gob.es/api/Fichero/download/1168
+    headers:
+      ApiKey: ${NAP_API_KEY}     # clau gratuïta del NAP (nap.transportes.gob.es)
+    # Alternativa sense clau: url: http://www.metrovalencia.es/google_transit_feed/google_transit.zip
+    realtime_url: ""             # FGV no publica GTFS-RT obert (que jo sàpiga)
+
+  emt:                   # EMT València
+    url: https://opendata.vlci.valencia.es/dataset/ab058cf8-ad3e-4d9c-ac89-0c6367ecf351/resource/c81b69e6-c082-44dc-acc6-66fc417b4e66/download/google_transit.zip
+    realtime_url: ""
+
+  renfe:                 # Renfe Rodalies/Cercanías (GTFS de Fomento)
+    url: https://ssl.renfe.com/ftransit/Fichero_CER_FOMENTO/fomento_transit.zip  # VERIFICA
+    realtime_url: https://gtfsrt.renfe.com/trip_updates.pb   # GTFS-RT Renfe (VERIFICA la ruta exacta)
+
+# ---------------------------------------------------------------
+#  Parades que t'interessen
+#    match:  text (sense accents ni majúscules) o "re:<regex>" sobre el nom de la parada
+#    near:   troba parades del feed a menys de radius_m d'una altra parada ja resolta
+#    routes: filtra per route_short_name (62, 23, C2...)
+#    mode:   arrival (per defecte; metro/bus) o arrival_departure (trens)
+#    realtime_stops: [numeros de parada EMT] -> temps real EMT (experimental, requereix `pip install emtvlcapi`)
+# ---------------------------------------------------------------
+targets:
+  - id: metro-garbi
+    label: "Metrovalència · Garbí"
+    feed: metro
+    match: "Garbí"
+
+  - id: metro-beniferri
+    label: "Metrovalència · Beniferri"
+    feed: metro
+    match: "Beniferri"
+
+  - id: emt-62
+    label: "EMT 62 · prop de Garbí/Beniferri"
+    feed: emt
+    routes: ["62"]
+    near:
+      - {target: metro-garbi, radius_m: 400}
+      - {target: metro-beniferri, radius_m: 400}
+
+  - id: emt-23
+    label: "EMT 23 · prop de Garbí/Beniferri"
+    feed: emt
+    routes: ["23"]
+    near:
+      - {target: metro-garbi, radius_m: 400}
+      - {target: metro-beniferri, radius_m: 400}
+
+  - id: renfe-nord-c2
+    label: "Renfe C2 · València-Estació del Nord"
+    feed: renfe
+    mode: arrival_departure     # trens: temps fins arribar I fins eixir
+    match: "re:val[eè]ncia.*(nord|norte)|(nord|norte).*val[eè]ncia"
+    routes: ["C2"]
