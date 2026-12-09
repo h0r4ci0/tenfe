@@ -107,8 +107,12 @@ class Service:
             targets[t["id"]] = {"id": t["id"], "label": t["label"], "feed": t["feed"],
                                 "routes": routes, "stop_ids": ids,
                                 "mode": t.get("mode", "arrival"),
+                                "realtime_only": bool(t.get("realtime_only", False)),
+                                "exclude_terminating": bool(t.get("exclude_terminating", False)),
                                 "realtime_stops": [str(x) for x in t.get("realtime_stops", [])],
                                 "candidates": len(cands[t["id"]]), "routes_seen": seen[:40]}
+            if t.get("realtime_only") and not feed.realtime_url:
+                log.warning("target %s: realtime_only però el feed %s no té realtime_url", t["id"], t["feed"])
             if not ids:
                 log.warning("target %s: cap parada útil (candidates=%d, línies vistes=%s)",
                             t["id"], len(cands[t["id"]]), seen[:15])
@@ -224,11 +228,14 @@ class Service:
                 return {"target": target_id, "label": t["label"], "mode": t["mode"],
                         "generated_at": iso(now), "departures": out[:limit]}
 
-        deps = feed.departures(t["stop_ids"], t["routes"], now, window_min, t["mode"])
+        deps = feed.departures(t["stop_ids"], t["routes"], now, window_min, t["mode"],
+                               exclude_terminating=t["exclude_terminating"])
         rt = self._realtime(feed)
         out = []
         for d in deps:
             delay = self._delay_for(rt, d["trip_id"], d["stop_id"], d["seq"])
+            if t["realtime_only"] and delay is None:   # sense dada en temps real: no es mostra
+                continue
             da, dd = delay if delay else (0, 0)
             exp_arr = d["arrival"] + timedelta(seconds=da)
             exp_dep = d["departure"] + timedelta(seconds=dd)
@@ -249,8 +256,11 @@ class Service:
                 })
             out.append(item)
         out.sort(key=lambda x: x["expected_arrival"])
-        return {"target": target_id, "label": t["label"], "mode": t["mode"],
-                "generated_at": iso(now), "departures": out[:limit]}
+        res = {"target": target_id, "label": t["label"], "mode": t["mode"],
+               "generated_at": iso(now), "departures": out[:limit]}
+        if t["realtime_only"] and not rt:   # llista buida perquè no hi ha temps real, no perquè no passen trens
+            res["warning"] = "temps real no disponible (feed GTFS-RT buit o inaccessible)"
+        return res
 
     def search_stops(self, feed_key: str, q: str, limit: int = 20) -> list[dict]:
         feed = self.feeds[feed_key]

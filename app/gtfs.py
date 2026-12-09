@@ -58,6 +58,7 @@ class Feed:
         self.freq: dict[str, list[tuple[int, int, int]]] = {}
         self.first_dep: dict[str, tuple[int, int]] = {}
         self.stop_times: dict[str, list[tuple[str, int, int, int]]] = {}
+        self.last_seq: dict[str, int] = {}   # trip_id -> stop_sequence de l'ÚLTIMA parada (terminal) del viatge
         self._active_cache: dict[date, set[str]] = {}
 
     # ---------- descàrrega ----------
@@ -120,11 +121,14 @@ class Feed:
     def load_stop_times(self, stop_ids: set[str]) -> None:
         self.stop_times = {}
         self.first_dep = {}
+        self.last_seq = {}
         for r in self.rows("stop_times.txt"):
             tid, sid = r["trip_id"], r["stop_id"]
+            seq = int(r.get("stop_sequence") or 0)
+            if seq > self.last_seq.get(tid, -1):      # darrera parada del viatge (les files poden vindre desordenades)
+                self.last_seq[tid] = seq
             if not (r.get("departure_time") or r.get("arrival_time")):
                 continue
-            seq = int(r.get("stop_sequence") or 0)
             dep = hms(r.get("departure_time") or r["arrival_time"])
             if tid in self.freq:
                 cur = self.first_dep.get(tid)
@@ -184,9 +188,11 @@ class Feed:
         return out
 
     def departures(self, stop_ids: list[str], route_names: set[str] | None,
-                   now: datetime, window_min: int, mode: str = "arrival") -> list[dict]:
+                   now: datetime, window_min: int, mode: str = "arrival",
+                   exclude_terminating: bool = False) -> list[dict]:
         """mode='arrival': passen quan arriben (metro/bus).
-        mode='arrival_departure': inclou trens ja a l'andana (arribats però encara no eixits)."""
+        mode='arrival_departure': inclou trens ja a l'andana (arribats però encara no eixits).
+        exclude_terminating: descarta els viatges que ACABEN en aquesta parada (no continuen cap avant)."""
         end = now + timedelta(minutes=window_min)
         both = mode == "arrival_departure"
         res = []
@@ -198,6 +204,8 @@ class Feed:
                 for tid, arr, dep, seq in self.stop_times.get(sid, []):
                     trip = self.trips.get(tid)
                     if not trip or trip["service_id"] not in active:
+                        continue
+                    if exclude_terminating and seq >= self.last_seq.get(tid, seq):
                         continue
                     line = self.route_name(trip["route_id"])
                     if route_names and rkey(line) not in route_names:

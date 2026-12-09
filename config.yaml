@@ -27,6 +27,8 @@ feeds:
 #    near:   troba parades del feed a menys de radius_m d'una altra parada ja resolta
 #    routes: filtra per route_short_name (62, 23, C2...)
 #    mode:   arrival (per defecte; metro/bus) o arrival_departure (trens)
+#    realtime_only: true -> només eixides amb dada GTFS-RT (descarta les de només horari)
+#    exclude_terminating: true -> descarta els viatges que acaben en la parada (només els que en ixen)
 #    realtime_stops: [numeros de parada EMT] -> temps real EMT (experimental, requereix `pip install emtvlcapi`)
 # ---------------------------------------------------------------
 targets:
@@ -40,10 +42,10 @@ targets:
     feed: metro
     match: "Beniferri"
 
-  - id: emt-62
-    label: "EMT 62 · prop de Garbí/Beniferri"
+  - id: emt-63
+    label: "EMT 63 · prop de Garbí/Beniferri"
     feed: emt
-    routes: ["62"]
+    routes: ["63"]
     near:
       - {target: metro-garbi, radius_m: 400}
       - {target: metro-beniferri, radius_m: 400}
@@ -62,3 +64,5 @@ targets:
     mode: arrival_departure     # trens: temps fins arribar I fins eixir
     match: "re:val[eè]ncia.*(nord|norte)|(nord|norte).*val[eè]ncia"
     routes: ["C2"]
+    realtime_only: true         # només trens amb dada de temps real (res d'horari teòric)
+    exclude_terminating: true   # només trens que ixen d'ací; fora els que hi acaben el viatge

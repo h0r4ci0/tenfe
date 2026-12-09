@@ -19,6 +19,7 @@ Les parades, línies i radis de cerca es defineixen en un únic fitxer, `config.
 - **Horaris programats** llegits directament dels GTFS: `calendar.txt`, `calendar_dates.txt` (excepcions i festius)
   i `frequencies.txt` (línies per freqüència), incloses les hores passades de mitjanit (`25:10:00`).
 - **Temps real GTFS-RT** (opcional): aplica el retard de cada viatge a l'hora programada.
+- **Només temps real** (`realtime_only`) i **només trens que ixen** de l'estació (`exclude_terminating`), configurable per parada.
 - **Mode trens** (`arrival_departure`): per a cada tren informa del temps fins que **arriba** i fins que **ix**,
   el temps d'estada a l'andana i si ja és a l'estació.
 - **Resolució intel·ligent de parades**: per nom (sense accents ni majúscules), per expressió regular o
@@ -153,6 +154,8 @@ targets:
 | `near` | * | Llista de `{target, radius_m}`: parades del feed a menys de `radius_m` metres (per defecte 400) de les parades ja resoltes d'un altre target |
 | `routes` | no | Només línies amb eixe `route_short_name` (`["62"]`, `["C2"]`…) |
 | `mode` | no | `arrival` (per defecte; metro/bus) o `arrival_departure` (trens) |
+| `realtime_only` | no | `true` = només eixides amb dada de temps real (GTFS-RT); es descarten les d'horari teòric. Per defecte `false` |
+| `exclude_terminating` | no | `true` = descarta els viatges que **acaben** en la parada; només es mostren els que en ixen. Per defecte `false` |
 | `realtime_stops` | no | Números de parada d'EMT per al temps real experimental |
 
 \* Cal indicar `match` **o** `near`. Si hi ha tots dos, guanya `match`.
@@ -271,6 +274,9 @@ Funciona per a **qualsevol estació**; `{station}` pot ser l'**id** o el **nom**
 | `404` | Parada (`target`) o feed desconeguts; estació de Metrovalència inexistent o **ambigua** (el missatge llista les opcions); sentit sense coincidències |
 | `502` | No es pot connectar amb metrovalencia.es o la web ha canviat de format |
 
+Als targets amb `realtime_only`, una llista buida pot voler dir «no hi ha trens amb temps real» o «el feed GTFS-RT no respon»;
+en el segon cas la resposta inclou `"warning": "temps real no disponible ..."`.
+
 A `GET /departures`, una parada que falla no tomba la resta: apareix com `{"target": "...", "error": "..."}`.
 
 ---
@@ -299,6 +305,9 @@ A `GET /departures`, una parada que falla no tomba la resta: apareix com `{"targ
 - Els viatges per **freqüència** (`frequencies.txt`) es desplegen en passades individuals cada `headway_secs`.
 - Mode `arrival`: s'inclouen les passades que arriben entre ara i `ara + window`.
   Mode `arrival_departure`: s'inclouen també els trens que ja han arribat però **encara no han eixit**.
+- Amb `exclude_terminating`, es descarten els viatges per als quals la parada és l'**última** del seu `stop_times`
+  (trens que arriben i acaben, o que continuen com un altre viatge/línia, que en GTFS és un `trip_id` diferent).
+- Amb `realtime_only`, es descarten les eixides sense dada GTFS-RT. Els filtres s'apliquen **abans** de retallar a `limit`.
 - El resultat s'ordena per hora esperada d'arribada i es retalla a `limit`.
 
 ### 3. Temps real GTFS-RT (opcional)
@@ -309,7 +318,8 @@ Si el feed té `realtime_url` i `gtfs-realtime-bindings` està instal·lat:
 - Per a cada eixida, el retard es busca per aquest ordre: la parada concreta → l'última actualització anterior en la seqüència
   del viatge (el retard es propaga fins que arriba una actualització nova) → el retard global del viatge.
 - Si no hi ha dades per a un viatge, l'eixida es queda amb l'horari programat (`realtime: false`).
-- Si el temps real falla, es registra un avís i l'API **continua servint l'horari programat**.
+- Si el temps real falla, es registra un avís i l'API **continua servint l'horari programat**
+  (excepte als targets amb `realtime_only`, que tornen llista buida amb un camp `warning`).
 
 ### 4. Temps real d'EMT (experimental)
 
@@ -345,6 +355,8 @@ Si una parada no apareix, `GET /debug/{feed}/stops.txt?n=20` (o `routes.txt`, `c
   revisa-les a `config.yaml` si un feed apareix amb error a `/health`.
 - **Nom de l'estació de Renfe.** El `match` de l'Estació del Nord depén de com la nomene el GTFS; comprova-ho amb
   `/stops/search?feed=renfe&q=nord`. Igualment, comprova que `route_short_name` siga `C2`, `62` i `23` en cada feed.
+- **`realtime_only` amaga els trens llunyans.** El GTFS-RT de Renfe només inclou els viatges pròxims o en curs; els que encara no hi
+  apareixen (o estan cancel·lats) no es mostren. És el comportament buscat, però implica que la llista pot ser curta.
 - **Horari programat ≠ temps real.** Sense `realtime_url` (o sense `gtfs-realtime-bindings`), les eixides són horari teòric.
   Mira el camp `realtime`/`source` de cada resultat.
 - **Endpoints no oficials.** El client de Metrovalència i `emtvlcapi` depenen de serveis no documentats que poden canviar.
