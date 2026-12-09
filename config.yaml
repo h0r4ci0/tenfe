@@ -27,6 +27,7 @@ feeds:
 #    near:   troba parades del feed a menys de radius_m d'una altra parada ja resolta
 #    routes: filtra per route_short_name (62, 23, C2...)
 #    mode:   arrival (per defecte; metro/bus) o arrival_departure (trens)
+#    live: "Estació" -> (Metrovalència) temps real de metrovalencia.es, com la web; si falla, cau a l'horari amb `warning`
 #    realtime_only: true -> només eixides amb dada GTFS-RT (descarta les de només horari)
 #    exclude_terminating: true -> descarta els viatges que acaben en la parada (només els que en ixen)
 #    realtime_stops: [numeros de parada EMT] -> temps real EMT (experimental, requereix `pip install emtvlcapi`)
@@ -36,16 +37,18 @@ targets:
     label: "Metrovalència · Garbí"
     feed: metro
     match: "Garbí"
+    live: "Garbí"               # temps real de la web de Metrovalència (nom o id d'estació)
 
   - id: metro-beniferri
     label: "Metrovalència · Beniferri"
     feed: metro
     match: "Beniferri"
+    live: "Beniferri"
 
-  - id: emt-63
-    label: "EMT 63 · prop de Garbí/Beniferri"
+  - id: emt-62
+    label: "EMT 62 · prop de Garbí/Beniferri"
     feed: emt
-    routes: ["63"]
+    routes: ["62"]
     near:
       - {target: metro-garbi, radius_m: 400}
       - {target: metro-beniferri, radius_m: 400}

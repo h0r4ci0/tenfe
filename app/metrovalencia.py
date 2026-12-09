@@ -52,6 +52,16 @@ def parse_form_token(page: str, form_name: str = "horarios-estacion") -> str:
     return t.group(1) if t else ""
 
 
+def parse_minutes(raw: str) -> int:
+    """'1min' -> 1, '13 min' -> 13, '1h 0min' -> 60, '1h 5min' -> 65, '1h' -> 60. Sense número -> 0 (p. ex. «Llegando»)."""
+    hrs = re.search(r"(\d+)\s*h", raw, re.I)
+    mins = re.search(r"(\d+)\s*min", raw, re.I)
+    if hrs or mins:
+        return (int(hrs.group(1)) * 60 if hrs else 0) + (int(mins.group(1)) if mins else 0)
+    n = re.search(r"\d+", raw)
+    return int(n.group(0)) if n else 0
+
+
 def parse_next(h: str) -> list[dict]:
     out = []
     for block in re.split(r'(?=<div class="info-estacion[^"]*item--proximos)', h)[1:]:
@@ -59,11 +69,10 @@ def parse_next(h: str) -> list[dict]:
         dest = re.search(r'<div class="nombre-estacion">(.*?)</div>', block, re.S)
         mins = re.search(r'<span class="minutos[^"]*">(.*?)</span>', block, re.S)
         raw = _text(mins.group(1)) if mins else ""
-        n = re.search(r"\d+", raw)
         out.append({
             "line": line.group(1).strip() if line else None,
             "destination": (_text(dest.group(1)) or None) if dest else None,
-            "minutes": int(n.group(0)) if n else 0,
+            "minutes": parse_minutes(raw),
             "raw": raw,
         })
     return out

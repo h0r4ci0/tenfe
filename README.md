@@ -19,6 +19,7 @@ Les parades, línies i radis de cerca es defineixen en un únic fitxer, `config.
 - **Horaris programats** llegits directament dels GTFS: `calendar.txt`, `calendar_dates.txt` (excepcions i festius)
   i `frequencies.txt` (línies per freqüència), incloses les hores passades de mitjanit (`25:10:00`).
 - **Temps real GTFS-RT** (opcional): aplica el retard de cada viatge a l'hora programada.
+- **Metrovalència igual que la web** (`live`): els targets de metro poden usar el mateix temps real que mostra metrovalencia.es.
 - **Només temps real** (`realtime_only`) i **només trens que ixen** de l'estació (`exclude_terminating`), configurable per parada.
 - **Mode trens** (`arrival_departure`): per a cada tren informa del temps fins que **arriba** i fins que **ix**,
   el temps d'estada a l'andana i si ja és a l'estació.
@@ -128,6 +129,7 @@ targets:
     label: "Metrovalència · Garbí"
     feed: metro
     match: "Garbí"
+    live: "Garbí"          # temps real de la web de Metrovalència (igual que metrovalencia.es)
 
   - id: emt-62
     label: "EMT 62 · prop de Garbí/Beniferri"
@@ -154,6 +156,7 @@ targets:
 | `near` | * | Llista de `{target, radius_m}`: parades del feed a menys de `radius_m` metres (per defecte 400) de les parades ja resoltes d'un altre target |
 | `routes` | no | Només línies amb eixe `route_short_name` (`["62"]`, `["C2"]`…) |
 | `mode` | no | `arrival` (per defecte; metro/bus) o `arrival_departure` (trens) |
+| `live` | no | Només Metrovalència: nom o id d'estació de metrovalencia.es. Les eixides vénen del **temps real de la web oficial** (mateixos minuts que ix allí) en compte de l'horari GTFS. Si la web falla, cau a l'horari teòric i ho indica amb `warning` |
 | `realtime_only` | no | `true` = només eixides amb dada de temps real (GTFS-RT); es descarten les d'horari teòric. Per defecte `false` |
 | `exclude_terminating` | no | `true` = descarta els viatges que **acaben** en la parada; només es mostren els que en ixen. Per defecte `false` |
 | `realtime_stops` | no | Números de parada d'EMT per al temps real experimental |
@@ -228,7 +231,7 @@ targets:
 | `scheduled_arrival` / `expected_arrival` | Hora programada i hora esperada (programada + retard) |
 | `arrival_in_s` / `arrival_in_min` | Temps restant fins a l'arribada (mai negatiu) |
 | `delay_s` | Retard en segons, o `null` si no hi ha dades en temps real |
-| `realtime` / `source` | `true` + `"realtime"` si s'ha aplicat un retard; `false` + `"schedule"` si és només horari |
+| `realtime` / `source` | `true` + `"realtime"` si s'ha aplicat un retard GTFS-RT; `true` + `"metrovalencia-live"` si ve de la web de Metrovalència (`live`); `false` + `"schedule"` si és només horari |
 | `scheduled_departure`, `expected_departure`, `departure_in_s`, `departure_in_min` | *Només en mode `arrival_departure`* |
 | `dwell_s` | *Només en mode `arrival_departure`.* Segons que el tren està aturat |
 | `status` | *Només en mode `arrival_departure`.* `approaching` o `at_platform` (ja ha arribat i encara no ha eixit) |
@@ -329,9 +332,14 @@ Les línies de `routes` han de ser numèriques per a poder filtrar per línia.
 
 ### 5. Client de Metrovalència
 
+Serveix els endpoints `/metro/...` i també els targets amb `live` (comparteixen sessió i cache).
+Als targets amb `live`, la resposta usa els minuts de la web tal qual (`arrival_in_min`); `arrival_in_s` és aproximat
+(`minuts × 60`) perquè la web només dona minuts enters, i `scheduled_arrival` és `null`.
+
 - Obri una sessió a la pàgina de consulta d'horaris, n'extrau el `auth_token` del formulari i la llista d'estacions.
 - Fa les consultes al mateix endpoint AJAX que usa la web i analitza el HTML de la resposta.
 - La sessió es renova cada 30 minuts o quan el token caduca (amb un reintent automàtic).
+- Els temps de la web es llegixen com `1min`, `13 min` o `1h 0min` (= 60 min).
 - Cache: **20 s** per als pròxims trens (`/next`) i **1 hora** per a sentits i horaris.
 - La resolució d'estacions accepta id, nom exacte o fragment del nom; si hi ha més d'una coincidència, ho diu i llista les opcions.
 
@@ -359,6 +367,8 @@ Si una parada no apareix, `GET /debug/{feed}/stops.txt?n=20` (o `routes.txt`, `c
   apareixen (o estan cancel·lats) no es mostren. És el comportament buscat, però implica que la llista pot ser curta.
 - **Horari programat ≠ temps real.** Sense `realtime_url` (o sense `gtfs-realtime-bindings`), les eixides són horari teòric.
   Mira el camp `realtime`/`source` de cada resultat.
+- **`live` depén de la web de Metrovalència.** Si canvia el format o cau, el target torna a l'horari teòric (`source: "schedule"`) amb un `warning`.
+  Sense `live`, un target de metro mostra **només l'horari GTFS**, que no coincidix amb la web quan hi ha retards.
 - **Endpoints no oficials.** El client de Metrovalència i `emtvlcapi` depenen de serveis no documentats que poden canviar.
 - **Sense autenticació ni CORS.** L'API està pensada per a ús local o dins d'una xarxa de confiança. Si l'exposes a Internet,
   afegeix-hi autenticació i/o un proxy invers.

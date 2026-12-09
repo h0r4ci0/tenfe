@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from .gtfs import Feed, rkey
+from .metrovalencia import MetrovalenciaClient
 
 log = logging.getLogger("service")
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,8 +31,9 @@ def _expand_env(obj):
 
 
 class Service:
-    def __init__(self, config_path: Path | None = None):
+    def __init__(self, config_path: Path | None = None, metro: MetrovalenciaClient | None = None):
         self.config_path = config_path or ROOT / "config.yaml"
+        self.metro = metro or MetrovalenciaClient()   # temps real de metrovalencia.es (targets amb `live`)
         self.lock = threading.Lock()
         self.feeds: dict[str, Feed] = {}
         self.targets: dict[str, dict] = {}
@@ -107,6 +109,7 @@ class Service:
             targets[t["id"]] = {"id": t["id"], "label": t["label"], "feed": t["feed"],
                                 "routes": routes, "stop_ids": ids,
                                 "mode": t.get("mode", "arrival"),
+                                "live": str(t["live"]) if t.get("live") else None,
                                 "realtime_only": bool(t.get("realtime_only", False)),
                                 "exclude_terminating": bool(t.get("exclude_terminating", False)),
                                 "realtime_stops": [str(x) for x in t.get("realtime_stops", [])],
@@ -216,6 +219,14 @@ class Service:
         iso = lambda d: d.isoformat(timespec="seconds")  # noqa: E731
         secs = lambda d: int((d - now).total_seconds())   # noqa: E731
 
+        # Metrovalència en temps real: els mateixos temps que mostra la web oficial
+        live_warning = None
+        if t["live"]:
+            live, live_warning = self._metro_live(t, now, window_min)
+            if live is not None:            # llista buida = la web no dona cap tren (no es cau a l'horari)
+                return {"target": target_id, "label": t["label"], "mode": t["mode"],
+                        "generated_at": iso(now), "departures": live[:limit]}
+
         # EMT en temps real (només si has indicat realtime_stops al target)
         if t["realtime_stops"]:
             live = self._emt_realtime(t, now)
@@ -260,7 +271,32 @@ class Service:
                "generated_at": iso(now), "departures": out[:limit]}
         if t["realtime_only"] and not rt:   # llista buida perquè no hi ha temps real, no perquè no passen trens
             res["warning"] = "temps real no disponible (feed GTFS-RT buit o inaccessible)"
+        if live_warning:                    # Metrovalència en directe ha fallat: s'avisa que és horari teòric
+            res["warning"] = f"temps real de Metrovalència no disponible ({live_warning}); es mostra l'horari teòric"
         return res
+
+    def _metro_live(self, t: dict, now: datetime, window_min: int):
+        """Pròxims trens segons la web de Metrovalència. Torna (eixides, None) o (None, motiu_de_l'error)."""
+        try:
+            r = self.metro.next_arrivals(t["live"], limit=50)
+        except Exception as e:  # noqa: BLE001 - qualsevol fallada de xarxa/parseig: es cau a l'horari amb avís
+            log.warning("target %s: Metrovalència en directe no disponible: %s", t["id"], e)
+            return None, str(e)
+        base = datetime.fromisoformat(r["generated_at"])
+        out = []
+        for x in sorted(r["arrivals"], key=lambda a: a["arrival_in_min"]):
+            m = x["arrival_in_min"]
+            if t["routes"] and rkey(x["line"] or "") not in t["routes"]:
+                continue
+            if m > window_min:
+                continue
+            out.append({"line": x["line"], "headsign": x["destination"], "stop": r["station"],
+                        "scheduled_arrival": None,
+                        "expected_arrival": (base + timedelta(minutes=m)).isoformat(timespec="seconds"),
+                        "arrival_in_s": m * 60,   # la web només dona minuts enters: és aproximat
+                        "arrival_in_min": m, "delay_s": None,
+                        "realtime": True, "source": "metrovalencia-live"})
+        return out, None
 
     def search_stops(self, feed_key: str, q: str, limit: int = 20) -> list[dict]:
         feed = self.feeds[feed_key]
