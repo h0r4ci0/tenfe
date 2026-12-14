@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from .emt import EmtClient, EmtError
 from .gtfs import Feed, rkey
 from .metrovalencia import MetrovalenciaClient
 
@@ -31,9 +32,11 @@ def _expand_env(obj):
 
 
 class Service:
-    def __init__(self, config_path: Path | None = None, metro: MetrovalenciaClient | None = None):
+    def __init__(self, config_path: Path | None = None, metro: MetrovalenciaClient | None = None,
+                 emt: EmtClient | None = None):
         self.config_path = config_path or ROOT / "config.yaml"
         self.metro = metro or MetrovalenciaClient()   # temps real de metrovalencia.es (targets amb `live`)
+        self.emt = emt or EmtClient()                 # temps real d'EMT (targets amb `realtime_stops`)
         self.lock = threading.Lock()
         self.feeds: dict[str, Feed] = {}
         self.targets: dict[str, dict] = {}
@@ -176,38 +179,42 @@ class Service:
             return prior[-1][1], prior[-1][2]
         return info["trip"]
 
-    # ---------- temps real EMT (experimental, via emtvlcapi) ----------
-    def _emt_realtime(self, target: dict, now: datetime) -> list[dict]:
+    # ---------- temps real EMT (SAE, per número de parada) ----------
+    def _emt_realtime(self, target: dict, now: datetime) -> tuple[list[dict], str | None]:
+        """Arribades en temps real de les parades `realtime_stops` del target. Torna (files, error).
+
+        Una sola petició per parada; el filtre per línia (`routes`) es fa ací. Si una parada falla, les
+        altres continuen i l'error es torna perquè la resposta puga avisar-ne.
+        """
         key = f"emt:{target['id']}"
         cached = self._rt_cache.get(key)
         if cached and time.time() - cached[0] < 20:
             return cached[1]
+        routes = target.get("routes")          # conjunt de rkey() o None
         out: list[dict] = []
-        try:
-            import emtvlcapi  # type: ignore
-            lines = target.get("routes") or [None]
-            for stop in target["realtime_stops"]:
-                for line in lines:
-                    rows = emtvlcapi.get_bus_times(int(stop), int(line)) if line and line.isdigit() \
-                        else emtvlcapi.get_bus_times(int(stop))
-                    for r in rows:
-                        if "minutos" in r:
-                            when = now + timedelta(minutes=int(r["minutos"]))
-                        elif "horaLlegada" in r:
-                            h, m = r["horaLlegada"].split(":")[:2]
-                            when = now.replace(hour=int(h), minute=int(m), second=0, microsecond=0)
-                            if when < now:
-                                when += timedelta(days=1)
-                        else:
-                            continue
-                        out.append({"line": r.get("linea", ""), "headsign": r.get("destino", ""),
-                                    "stop": f"parada {stop}", "when": when,
-                                    "precise": "minutos" in r})
-        except Exception as ex:
-            log.warning("[%s] temps real EMT no disponible: %s", target["id"], ex)
-            out = []
-        self._rt_cache[key] = (time.time(), out)
-        return out
+        errors: list[str] = []
+        for stop in target["realtime_stops"]:
+            try:
+                rows = self.emt.bus_times(stop)
+            except EmtError as ex:
+                log.warning("[%s] temps real EMT parada %s no disponible: %s", target["id"], stop, ex)
+                errors.append(f"parada {stop}: {ex}")
+                continue
+            for r in rows:
+                if routes and rkey(r["linea"]) not in routes:
+                    continue
+                if "minutos" in r:
+                    when = now + timedelta(minutes=r["minutos"])
+                else:
+                    h, m = r["horaLlegada"].split(":")
+                    when = now.replace(hour=int(h), minute=int(m), second=0, microsecond=0)
+                    if when < now:
+                        when += timedelta(days=1)
+                out.append({"line": r["linea"], "headsign": r["destino"], "stop": f"parada {stop}",
+                            "when": when, "precise": "minutos" in r})
+        result = (out, "; ".join(errors) or None)
+        self._rt_cache[key] = (time.time(), result)
+        return result
 
     # ---------- API ----------
     def departures(self, target_id: str, limit: int = 8, window_min: int = 90) -> dict:
@@ -228,8 +235,11 @@ class Service:
                         "generated_at": iso(now), "departures": live[:limit]}
 
         # EMT en temps real (només si has indicat realtime_stops al target)
+        emt_warning = None
         if t["realtime_stops"]:
-            live = self._emt_realtime(t, now)
+            live, emt_err = self._emt_realtime(t, now)
+            if emt_err and not live:
+                emt_warning = f"temps real d'EMT no disponible ({emt_err}); es mostra l'horari teòric"
             if live:
                 out = [{"line": x["line"], "headsign": x["headsign"], "stop": x["stop"],
                         "expected_arrival": iso(x["when"]), "arrival_in_s": secs(x["when"]),
@@ -273,6 +283,8 @@ class Service:
             res["warning"] = "temps real no disponible (feed GTFS-RT buit o inaccessible)"
         if live_warning:                    # Metrovalència en directe ha fallat: s'avisa que és horari teòric
             res["warning"] = f"temps real de Metrovalència no disponible ({live_warning}); es mostra l'horari teòric"
+        if emt_warning:                     # EMT en directe ha fallat: s'avisa que és horari teòric
+            res["warning"] = emt_warning
         return res
 
     def _metro_live(self, t: dict, now: datetime, window_min: int):

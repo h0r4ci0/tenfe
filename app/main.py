@@ -3,13 +3,16 @@ import logging
 from datetime import date
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import PlainTextResponse
 
+from .card import CardError, CardWatcher, one_liner
 from .metrovalencia import MetrovalenciaClient, MetrovalenciaError, _norm
 from .service import Service
 
 logging.basicConfig(level=logging.INFO)
 svc = Service()
 metro = MetrovalenciaClient()
+cards = CardWatcher()
 app = FastAPI(title="Transport València · pròximes eixides",
               description="Metrovalència, EMT i Renfe Cercanías per a parades concretes")
 
@@ -17,6 +20,8 @@ app = FastAPI(title="Transport València · pròximes eixides",
 @app.on_event("startup")
 def startup():
     svc.load()
+    cards.load()
+    cards.start()          # revisa les targetes en segon pla i avisa si caduquen
 
 
 @app.get("/health")
@@ -103,7 +108,34 @@ def metro_timetable(station: str, destination: str | None = None, day: date | No
     return _metro(metro.timetable, station, destination, day, upcoming, limit)
 
 
+def _card(card_id: str, refresh: bool = False) -> dict:
+    try:
+        return cards.check(card_id, force=refresh)
+    except KeyError:
+        raise HTTPException(404, f"targeta desconeguda: {card_id}")
+    except CardError as e:
+        raise HTTPException(502, f"consulta de la targeta fallida: {e}")
+
+
+@app.get("/cards")
+def cards_list():
+    """Estat de totes les targetes configurades (data de venciment, dies que queden, estat)."""
+    return cards.check_all()
+
+
+@app.get("/cards/{card_id}")
+def card_status(card_id: str, refresh: bool = False):
+    return _card(card_id, refresh)
+
+
+@app.get("/cards/{card_id}/text", response_class=PlainTextResponse)
+def card_text(card_id: str, refresh: bool = False):
+    """Una línia per a consultar ràpidament (navegador, curl, widget): «SUMA Men. Jove: caduca el 25/12/2026 (queden 11 dies)»."""
+    return one_liner(_card(card_id, refresh))
+
+
 @app.post("/reload")
 def reload(force_download: bool = True):
     svc.load(force_download)
+    cards.load()
     return health()

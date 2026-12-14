@@ -45,27 +45,45 @@ targets:
     match: "Beniferri"
     live: "Beniferri"
 
-  - id: emt-62
-    label: "EMT 62 · prop de Garbí/Beniferri"
+  - id: emt-28
+    label: "EMT 28 · Florista - Metro Garbí (cap a l'Estació del Nord)"
     feed: emt
-    routes: ["62"]
-    near:
-      - {target: metro-garbi, radius_m: 400}
-      - {target: metro-beniferri, radius_m: 400}
+    match: "Florista - Metro Garbí"
+    routes: ["28"]
+    realtime_stops: [1332]
 
-  - id: emt-23
-    label: "EMT 23 · prop de Garbí/Beniferri"
+  - id: emt-63
+    label: "EMT 63 · prop de Garbí/Beniferri"
     feed: emt
-    routes: ["23"]
+    routes: ["63"]
     near:
       - {target: metro-garbi, radius_m: 400}
       - {target: metro-beniferri, radius_m: 400}
+    realtime_stops: [376]
+
+  # Tots els trens de l'Estació del Nord (C1, C2, C3, C5, C6)
+  - id: renfe-nord
+    label: "Renfe · València-Estació del Nord (totes les línies)"
+    feed: renfe
+    mode: arrival_departure
+    match: "re:val[eè]ncia.*(nord|norte)|(nord|norte).*val[eè]ncia"
+    exclude_terminating: true
 
   - id: renfe-nord-c2
     label: "Renfe C2 · València-Estació del Nord"
     feed: renfe
-    mode: arrival_departure     # trens: temps fins arribar I fins eixir
+    mode: arrival_departure
     match: "re:val[eè]ncia.*(nord|norte)|(nord|norte).*val[eè]ncia"
     routes: ["C2"]
-    realtime_only: true         # només trens amb dada de temps real (res d'horari teòric)
-    exclude_terminating: true   # només trens que ixen d'ací; fora els que hi acaben el viatge
+    exclude_terminating: true
+    #realtime_only: true
+
+cards:
+  check_hours: 6
+  notify_url: ""
+  items:
+    - id: suma-jove
+      label: "SUMA Men. Jove"
+      number: ${SUMA_JOVE_NUMBER}
+      expiry_field: nueva_validez
+      warn_days: 5
