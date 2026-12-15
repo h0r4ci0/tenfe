@@ -18,6 +18,10 @@ log = logging.getLogger("gtfs")
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
+# `trip_headsign` que descriuen el tipus de servei i no la destinació (Renfe)
+SERVICE_TAGS = {"CIVIS"}
+
+
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKD", s or "")
     return "".join(c for c in s if not unicodedata.combining(c)).lower().strip()
@@ -59,6 +63,7 @@ class Feed:
         self.first_dep: dict[str, tuple[int, int]] = {}
         self.stop_times: dict[str, list[tuple[str, int, int, int]]] = {}
         self.last_seq: dict[str, int] = {}   # trip_id -> stop_sequence de l'ÚLTIMA parada (terminal) del viatge
+        self.last_stop: dict[str, str] = {}  # trip_id -> stop_id de l'ÚLTIMA parada (serveix de destinació si no hi ha headsign)
         self._active_cache: dict[date, set[str]] = {}
 
     # ---------- descàrrega ----------
@@ -122,11 +127,13 @@ class Feed:
         self.stop_times = {}
         self.first_dep = {}
         self.last_seq = {}
+        self.last_stop = {}
         for r in self.rows("stop_times.txt"):
             tid, sid = r["trip_id"], r["stop_id"]
             seq = int(r.get("stop_sequence") or 0)
             if seq > self.last_seq.get(tid, -1):      # darrera parada del viatge (les files poden vindre desordenades)
                 self.last_seq[tid] = seq
+                self.last_stop[tid] = sid
             if not (r.get("departure_time") or r.get("arrival_time")):
                 continue
             dep = hms(r.get("departure_time") or r["arrival_time"])
@@ -139,6 +146,18 @@ class Feed:
                 self.stop_times.setdefault(sid, []).append((tid, arr, dep, seq))
 
     # ---------- consultes ----------
+    def headsign(self, trip_id: str) -> str:
+        """Destinació del viatge: el `trip_headsign` del GTFS o, si està buit (Renfe), el nom de l'última parada.
+
+        Si el `trip_headsign` és un tipus de servei (CIVIS) en lloc d'una destinació, s'hi afig darrere: «Castelló de la Plana (CIVIS)».
+        """
+        trip = self.trips.get(trip_id) or {}
+        hs = (trip.get("trip_headsign") or "").strip()
+        if hs and hs.upper() not in SERVICE_TAGS:
+            return hs
+        last = (self.stops.get(self.last_stop.get(trip_id, ""), {}).get("stop_name") or "").strip()
+        return f"{last} ({hs})" if hs and last else (last or hs)
+
     def route_name(self, route_id: str) -> str:
         r = self.routes.get(route_id, {})
         return (r.get("route_short_name") or r.get("route_long_name") or route_id).strip()
@@ -227,7 +246,7 @@ class Feed:
                         if ok:
                             res.append({
                                 "line": line,
-                                "headsign": (trip.get("trip_headsign") or "").strip(),
+                                "headsign": self.headsign(tid),
                                 "stop_id": sid,
                                 "stop_name": self.stops[sid].get("stop_name", ""),
                                 "trip_id": tid,
