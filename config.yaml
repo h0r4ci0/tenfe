@@ -46,15 +46,17 @@ targets:
     live: "Beniferri"
 
   - id: emt-28_Nord
-    label: "EMT 28 · Florista - Metro Garbí (cap a l'Estació del Nord)"
+    label: "EMT 28 · Florista - Metro Garbí"
     feed: emt
     routes: ["28"]
+    match: "Florista - Metro Garbí"
     realtime_stops: [1332]
 
   - id: emt-28_Sud
-    label: "EMT 28 · Pintor Matarana (cap a Ciutat Artista Faller)"
+    label: "EMT 28 · Burjassot - Pintor Matarana"
     feed: emt
     routes: ["28"]
+    match: "Burjassot - Pintor Matarana"
     realtime_stops: [308]
 
   - id: emt-376_Sud
