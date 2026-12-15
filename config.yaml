@@ -45,21 +45,35 @@ targets:
     match: "Beniferri"
     live: "Beniferri"
 
-  - id: emt-28
+  - id: emt-28_Nord
     label: "EMT 28 · Florista - Metro Garbí (cap a l'Estació del Nord)"
     feed: emt
-    match: "Florista - Metro Garbí"
     routes: ["28"]
     realtime_stops: [1332]
 
-  - id: emt-63
-    label: "EMT 63 · prop de Garbí/Beniferri"
+  - id: emt-28_Sud
+    label: "EMT 28 · Pintor Matarana (cap a Ciutat Artista Faller)"
     feed: emt
-    routes: ["63"]
+    routes: ["28"]
+    realtime_stops: [308]
+
+  - id: emt-376_Sud
+    label: "EMT 376 · Corts Valencianes (parell)"
+    feed: emt
+    routes: ["63", "62", "99"]
     near:
       - {target: metro-garbi, radius_m: 400}
       - {target: metro-beniferri, radius_m: 400}
     realtime_stops: [376]
+
+  - id: emt-376_Nord
+    label: "EMT 376 · Corts Valencianes (imparell)"
+    feed: emt
+    routes: ["63", "62", "99"]
+    near:
+      - {target: metro-garbi, radius_m: 400}
+      - {target: metro-beniferri, radius_m: 400}
+    realtime_stops: [1566]
 
   # Tots els trens de l'Estació del Nord (C1, C2, C3, C5, C6)
   - id: renfe-nord
